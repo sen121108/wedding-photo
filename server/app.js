@@ -7,9 +7,19 @@ const fs = require("fs");
 const app = express();
 const PORT = process.env.PORT || 3000;
 const UPLOAD_DIR = path.join(__dirname, "uploads");
+const DATA_DIR = path.join(__dirname, "data");
+const PHOTOS_JSON_PATH = path.join(DATA_DIR, "photos.json");
 
 if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+}
+
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+if (!fs.existsSync(PHOTOS_JSON_PATH)) {
+  fs.writeFileSync(PHOTOS_JSON_PATH, "[]", "utf-8");
 }
 
 app.use(cors());
@@ -29,7 +39,7 @@ const storage = multer.diskStorage({
   },
   filename: function (_req, file, cb) {
     cb(null, generateFilename(file.originalname));
-  }
+  },
 });
 
 function fileFilter(_req, file, cb) {
@@ -43,19 +53,39 @@ const upload = multer({
   storage,
   fileFilter,
   limits: {
-    fileSize: 5 * 1024 * 1024
-  }
+    fileSize: 5 * 1024 * 1024,
+  },
 });
 
-function buildPhotoObject(filename) {
-  const filePath = path.join(UPLOAD_DIR, filename);
-  const stat = fs.statSync(filePath);
+function readPhotosJson() {
+  try {
+    const raw = fs.readFileSync(PHOTOS_JSON_PATH, "utf-8");
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_error) {
+    return [];
+  }
+}
 
+function writePhotosJson(data) {
+  fs.writeFileSync(PHOTOS_JSON_PATH, JSON.stringify(data, null, 2), "utf-8");
+}
+
+function getCurrentUserFromQuery(req) {
+  const displayName = String(req.query.displayName || "").trim();
+  return displayName;
+}
+
+function toPhotoResponse(photo, currentUser) {
+  const likes = Array.isArray(photo.likes) ? photo.likes : [];
   return {
-    filename,
-    url: `/uploads/${filename}`,
-    uploadedAt: stat.mtime.toISOString(),
-    size: stat.size
+    filename: photo.filename,
+    url: photo.url,
+    uploadedAt: photo.uploadedAt,
+    size: photo.size,
+    uploadedBy: photo.uploadedBy || "Unknown",
+    likeCount: likes.length,
+    likedByCurrentUser: currentUser ? likes.includes(currentUser) : false,
   };
 }
 
@@ -63,57 +93,135 @@ app.get("/", (_req, res) => {
   res.send("Wedding photo server is running.");
 });
 
-app.get("/photos", (_req, res) => {
+app.get("/photos", (req, res) => {
   try {
-    const files = fs
-      .readdirSync(UPLOAD_DIR)
-      .filter((file) => {
-        const ext = path.extname(file).toLowerCase();
-        return [".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic"].includes(ext);
-      })
-      .map((filename) => buildPhotoObject(filename))
-      .sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt));
+    const currentUser = getCurrentUserFromQuery(req);
+    const photos = readPhotosJson()
+      .sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt))
+      .map((photo) => toPhotoResponse(photo, currentUser));
 
     return res.json({
       success: true,
-      photos: files
+      photos,
     });
-  } catch (error) {
+  } catch (_error) {
     return res.status(500).json({
       success: false,
       error: {
         code: "PHOTO_LIST_FAILED",
-        message: "画像一覧の取得に失敗しました"
-      }
+        message: "画像一覧の取得に失敗しました",
+      },
     });
   }
 });
 
 app.post("/upload", upload.single("photo"), (req, res) => {
   try {
+    const displayName = String(req.body.displayName || "").trim();
+
+    if (!displayName) {
+      if (req.file?.path && fs.existsSync(req.file.path)) {
+        fs.unlinkSync(req.file.path);
+      }
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: "DISPLAY_NAME_REQUIRED",
+          message: "表示名を入力してください",
+        },
+      });
+    }
+
     if (!req.file) {
       return res.status(400).json({
         success: false,
         error: {
           code: "FILE_REQUIRED",
-          message: "画像ファイルを選択してください"
-        }
+          message: "画像ファイルを選択してください",
+        },
       });
     }
 
-    const photo = buildPhotoObject(req.file.filename);
+    const stat = fs.statSync(req.file.path);
+    const photo = {
+      filename: req.file.filename,
+      url: `/uploads/${req.file.filename}`,
+      uploadedAt: stat.mtime.toISOString(),
+      size: stat.size,
+      uploadedBy: displayName,
+      likes: [],
+    };
+
+    const photos = readPhotosJson();
+    photos.push(photo);
+    writePhotosJson(photos);
 
     return res.status(201).json({
       success: true,
-      photo
+      photo: toPhotoResponse(photo, displayName),
     });
-  } catch (error) {
+  } catch (_error) {
     return res.status(500).json({
       success: false,
       error: {
         code: "UPLOAD_FAILED",
-        message: "画像のアップロードに失敗しました"
-      }
+        message: "画像のアップロードに失敗しました",
+      },
+    });
+  }
+});
+
+app.post("/photos/:filename/like", (req, res) => {
+  try {
+    const { filename } = req.params;
+    const displayName = String(req.body.displayName || "").trim();
+
+    if (!displayName) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: "DISPLAY_NAME_REQUIRED",
+          message: "表示名を入力してください",
+        },
+      });
+    }
+
+    const photos = readPhotosJson();
+    const photoIndex = photos.findIndex((photo) => photo.filename === filename);
+
+    if (photoIndex === -1) {
+      return res.status(404).json({
+        success: false,
+        error: {
+          code: "PHOTO_NOT_FOUND",
+          message: "対象の画像が見つかりません",
+        },
+      });
+    }
+
+    const photo = photos[photoIndex];
+    const likes = Array.isArray(photo.likes) ? photo.likes : [];
+    const alreadyLiked = likes.includes(displayName);
+
+    photo.likes = alreadyLiked
+      ? likes.filter((name) => name !== displayName)
+      : [...likes, displayName];
+
+    photos[photoIndex] = photo;
+    writePhotosJson(photos);
+
+    return res.json({
+      success: true,
+      likeCount: photo.likes.length,
+      likedByCurrentUser: photo.likes.includes(displayName),
+    });
+  } catch (_error) {
+    return res.status(500).json({
+      success: false,
+      error: {
+        code: "LIKE_TOGGLE_FAILED",
+        message: "いいねの更新に失敗しました",
+      },
     });
   }
 });
@@ -123,28 +231,36 @@ app.delete("/photos/:filename", (req, res) => {
     const { filename } = req.params;
     const filePath = path.join(UPLOAD_DIR, filename);
 
-    if (!fs.existsSync(filePath)) {
+    const photos = readPhotosJson();
+    const target = photos.find((photo) => photo.filename === filename);
+
+    if (!target) {
       return res.status(404).json({
         success: false,
         error: {
           code: "PHOTO_NOT_FOUND",
-          message: "対象の画像が見つかりません"
-        }
+          message: "対象の画像が見つかりません",
+        },
       });
     }
 
-    fs.unlinkSync(filePath);
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+
+    const nextPhotos = photos.filter((photo) => photo.filename !== filename);
+    writePhotosJson(nextPhotos);
 
     return res.json({
-      success: true
+      success: true,
     });
-  } catch (error) {
+  } catch (_error) {
     return res.status(500).json({
       success: false,
       error: {
         code: "DELETE_FAILED",
-        message: "画像の削除に失敗しました"
-      }
+        message: "画像の削除に失敗しました",
+      },
     });
   }
 });
@@ -156,8 +272,8 @@ app.use((err, _req, res, _next) => {
         success: false,
         error: {
           code: "FILE_TOO_LARGE",
-          message: "画像サイズは5MB以下にしてください"
-        }
+          message: "画像サイズは5MB以下にしてください",
+        },
       });
     }
   }
@@ -166,11 +282,11 @@ app.use((err, _req, res, _next) => {
     success: false,
     error: {
       code: "BAD_REQUEST",
-      message: err.message || "不正なリクエストです"
-    }
+      message: err.message || "不正なリクエストです",
+    },
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`Server running: http://localhost:${PORT}`);
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Server running on port ${PORT}`);
 });
