@@ -49,6 +49,7 @@ function PhotoModal({
               type="button"
               className={`like-button modal-like-button ${photo.likedByCurrentUser ? "liked" : ""}`}
               onClick={() => onLike(photo.filename)}
+              disabled={photo._likePending}
             >
               ♥ {photo.likeCount}
             </button>

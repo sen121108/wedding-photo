@@ -59,9 +59,15 @@ export async function toggleLike(filename, displayName) {
   return data;
 }
 
-export async function deletePhoto(filename) {
+export async function deletePhoto(filename, adminToken) {
+  const headers = {};
+  if (adminToken) {
+    headers["Authorization"] = `Bearer ${adminToken}`;
+  }
+
   const res = await fetch(`${API_BASE_URL}/photos/${filename}`, {
     method: "DELETE",
+    headers,
   });
 
   const data = await res.json();

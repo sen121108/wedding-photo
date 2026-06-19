@@ -1,13 +1,11 @@
 import { useEffect, useState } from "react";
 import { fetchPhotos, uploadPhoto, toggleLike, deletePhoto } from "./api/photos";
 import { getStoredDisplayName, saveDisplayName } from "./utils/displayName";
-import ImageUpload from "./components/ImageUpload";
-import PhotoGrid from "./components/PhotoGrid";
 import PhotoModal from "./components/PhotoModal";
 import DisplayNameModal from "./components/DisplayNameModal";
-import ParticipationGuide from "./components/ParticipationGuide";
-import ContestGuide from "./components/ContestGuide";
-import LikeRanking from "./components/LikeRanking";
+import ParticipationGuide from "./pages/participation/ParticipationGuide";
+import ContestGuide from "./pages/contest/ContestGuide";
+import ListPage from "./pages/list/ListPage";
 import "./styles/app.css";
 
 const ENABLE_DELETE = import.meta.env.VITE_ENABLE_DELETE === "true";
@@ -15,10 +13,13 @@ const ENABLE_DELETE = import.meta.env.VITE_ENABLE_DELETE === "true";
 function App() {
   const [photos, setPhotos] = useState([]);
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState(null);
+  // Photos currently used inside the modal (could be top3 or listPhotos)
+  const [modalPhotos, setModalPhotos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [pageMessage, setPageMessage] = useState("");
   const [displayName, setDisplayName] = useState(getStoredDisplayName());
-  const [infoPage, setInfoPage] = useState("guide");
+  const [pendingLikes, setPendingLikes] = useState(new Set());
+  const [infoPage, setInfoPage] = useState("list");
 
   const params = new URLSearchParams(window.location.search);
   const isAdminMode = ENABLE_DELETE && params.get("admin") === "1";
@@ -29,6 +30,8 @@ function App() {
       setPageMessage("");
       const data = await fetchPhotos(name);
       setPhotos(data);
+  // keep modalPhotos in sync when photos load if modal not open
+  if (selectedPhotoIndex === null) setModalPhotos(data);
     } catch (error) {
       setPageMessage(error.message || "画像一覧の取得に失敗しました");
     } finally {
@@ -60,9 +63,32 @@ function App() {
   };
 
   const handleLike = async (filename) => {
+    // Prevent duplicate requests for the same photo
+    if (pendingLikes.has(filename)) return;
+
+    // Optimistic UI update
+    setPhotos((prev) =>
+      prev.map((p) =>
+        p.filename === filename
+          ? {
+              ...p,
+              likedByCurrentUser: !p.likedByCurrentUser,
+              likeCount: (p.likeCount || 0) + (p.likedByCurrentUser ? -1 : 1),
+            }
+          : p
+      )
+    );
+
+    setPendingLikes((prev) => {
+      const next = new Set(prev);
+      next.add(filename);
+      return next;
+    });
+
     try {
       const result = await toggleLike(filename, displayName);
 
+      // Reconcile with server response (authoritative)
       setPhotos((prev) =>
         prev.map((photo) =>
           photo.filename === filename
@@ -75,7 +101,26 @@ function App() {
         )
       );
     } catch (error) {
+      // Rollback optimistic change on error
+      setPhotos((prev) =>
+        prev.map((p) =>
+          p.filename === filename
+            ? {
+                ...p,
+                likedByCurrentUser: !p.likedByCurrentUser,
+                likeCount: Math.max(0, (p.likeCount || 0) + (p.likedByCurrentUser ? -1 : 1)),
+              }
+            : p
+        )
+      );
+
       alert(error.message || "いいねの更新に失敗しました");
+    } finally {
+      setPendingLikes((prev) => {
+        const next = new Set(prev);
+        next.delete(filename);
+        return next;
+      });
     }
   };
 
@@ -109,8 +154,23 @@ function App() {
   };
 
   const handlePhotoClick = (photo) => {
-    const index = photos.findIndex((item) => item.filename === photo.filename);
+    // determine which photo set the user clicked from
+    const top3 = photos
+      .slice()
+      .sort((a, b) => (b.likeCount || 0) - (a.likeCount || 0))
+      .slice(0, 3);
+
+    const top3Filenames = new Set(top3.map((p) => p.filename));
+
+    const listPhotos = photos.filter((p) => !top3Filenames.has(p.filename));
+
+    let sourceArray = photos;
+    if (infoPage === "list") sourceArray = listPhotos;
+    else sourceArray = top3;
+
+    const index = sourceArray.findIndex((item) => item.filename === photo.filename);
     if (index >= 0) {
+      setModalPhotos(sourceArray);
       setSelectedPhotoIndex(index);
     }
   };
@@ -120,21 +180,26 @@ function App() {
   };
 
   const handlePrevPhoto = () => {
-    if (selectedPhotoIndex === null || photos.length === 0) return;
+    if (selectedPhotoIndex === null || modalPhotos.length === 0) return;
     setSelectedPhotoIndex((prev) =>
-      prev === 0 ? photos.length - 1 : prev - 1
+      prev === 0 ? modalPhotos.length - 1 : prev - 1
     );
   };
 
   const handleNextPhoto = () => {
-    if (selectedPhotoIndex === null || photos.length === 0) return;
+    if (selectedPhotoIndex === null || modalPhotos.length === 0) return;
     setSelectedPhotoIndex((prev) =>
-      prev === photos.length - 1 ? 0 : prev + 1
+      prev === modalPhotos.length - 1 ? 0 : prev + 1
     );
   };
 
   const selectedPhoto =
-    selectedPhotoIndex !== null ? photos[selectedPhotoIndex] : null;
+    selectedPhotoIndex !== null ? modalPhotos[selectedPhotoIndex] : null;
+
+  // annotate selectedPhoto with pending flag for modal
+  const annotatedSelectedPhoto = selectedPhoto
+    ? { ...selectedPhoto, _likePending: pendingLikes.has(selectedPhoto.filename) }
+    : null;
 
   if (!displayName) {
     return <DisplayNameModal onSubmit={handleRegisterDisplayName} />;
@@ -156,6 +221,13 @@ function App() {
         <div className="info-switch-buttons">
           <button
             type="button"
+            className={`info-switch-button ${infoPage === "list" ? "active" : ""}`}
+            onClick={() => setInfoPage("list")}
+          >
+            写真一覧
+          </button>
+          <button
+            type="button"
             className={`info-switch-button ${infoPage === "guide" ? "active" : ""}`}
             onClick={() => setInfoPage("guide")}
           >
@@ -166,41 +238,39 @@ function App() {
             className={`info-switch-button ${infoPage === "contest" ? "active" : ""}`}
             onClick={() => setInfoPage("contest")}
           >
-            審査基準
+            景品基準
           </button>
         </div>
 
         <div className="info-switch-content">
-          {infoPage === "guide" ? <ParticipationGuide /> : <ContestGuide />}
+          {infoPage === "guide" ? (
+            <ParticipationGuide />
+          ) : infoPage === "contest" ? (
+            <ContestGuide />
+          ) : (
+            <ListPage
+              photos={photos}
+              onUpload={handleUpload}
+              onPhotoClick={handlePhotoClick}
+              onDelete={handleDelete}
+              onLike={handleLike}
+              pendingLikes={pendingLikes}
+              isAdmin={isAdminMode}
+            />
+          )}
         </div>
       </section>
-
-      {photos.length > 0 && (
-        <LikeRanking photos={photos} onPhotoClick={handlePhotoClick} />
-      )}
-
-      <ImageUpload onUpload={handleUpload} />
 
       {pageMessage && <p className="error-text">{pageMessage}</p>}
 
       <section id="album-section">
-        {loading ? (
-          <p className="loading-text">読み込み中...</p>
-        ) : (
-          <PhotoGrid
-            photos={photos}
-            onPhotoClick={handlePhotoClick}
-            onDelete={handleDelete}
-            onLike={handleLike}
-            isAdmin={isAdminMode}
-          />
-        )}
+        {loading ? <p className="loading-text">読み込み中...</p> : null}
       </section>
 
       <PhotoModal
-        photo={selectedPhoto}
+        photo={annotatedSelectedPhoto}
         currentIndex={selectedPhotoIndex}
-        totalCount={photos.length}
+        totalCount={modalPhotos.length}
         onClose={handleCloseModal}
         onPrev={handlePrevPhoto}
         onNext={handleNextPhoto}

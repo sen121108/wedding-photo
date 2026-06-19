@@ -10,6 +10,8 @@ const UPLOAD_DIR = path.join(__dirname, "uploads");
 const DATA_DIR = path.join(__dirname, "data");
 const PHOTOS_JSON_PATH = path.join(DATA_DIR, "photos.json");
 
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
+
 if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
@@ -228,6 +230,33 @@ app.post("/photos/:filename/like", (req, res) => {
 
 app.delete("/photos/:filename", (req, res) => {
   try {
+    // If ADMIN_TOKEN is configured, require it via Authorization: Bearer <token>
+    if (ADMIN_TOKEN) {
+      const authHeader = String(req.get("authorization") || "");
+      const bearer = authHeader.replace(/^Bearer\s+/i, "");
+      const altToken = String(req.get("x-admin-token") || "");
+
+      if (!bearer && !altToken) {
+        return res.status(401).json({
+          success: false,
+          error: {
+            code: "UNAUTHORIZED",
+            message: "管理操作には認証トークンが必要です",
+          },
+        });
+      }
+
+      const provided = bearer || altToken;
+      if (provided !== ADMIN_TOKEN) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: "FORBIDDEN",
+            message: "認証に失敗しました",
+          },
+        });
+      }
+    }
     const { filename } = req.params;
     const filePath = path.join(UPLOAD_DIR, filename);
 

@@ -4,6 +4,7 @@ function PhotoGrid({
   onDelete,
   onLike,
   isAdmin,
+  pendingLikes = new Set(),
 }) {
   if (!photos.length) {
     return <p className="empty-text">まだ写真がありません</p>;
@@ -50,6 +51,7 @@ function PhotoGrid({
                 type="button"
                 className={`like-button ${featuredPhoto.likedByCurrentUser ? "liked" : ""}`}
                 onClick={() => onLike(featuredPhoto.filename)}
+                disabled={pendingLikes.has(featuredPhoto.filename)}
               >
                 ♥ {featuredPhoto.likeCount}
               </button>
@@ -97,6 +99,7 @@ function PhotoGrid({
                     type="button"
                     className={`like-button ${photo.likedByCurrentUser ? "liked" : ""}`}
                     onClick={() => onLike(photo.filename)}
+                    disabled={pendingLikes.has(photo.filename)}
                   >
                     ♥ {photo.likeCount}
                   </button>

@@ -5,7 +5,7 @@ const awards = [
     description: "もっとも多くのいいねを集めた、会場人気No.1の写真。",
   },
   {
-    title: "新郎新婦家族の写真賞",
+    title: "新郎新婦の写真賞",
     subtitle: "あたたかさが伝わる1枚",
     description: "家族ならではの距離感や、あたたかい空気が感じられる写真。",
   },
@@ -30,11 +30,6 @@ const awards = [
     description: "新婦友人のやわらかい雰囲気や、特別感のある写真。",
   },
   {
-    title: "思い出の写真賞",
-    subtitle: "懐かしの瞬間",
-    description: "今まで撮影された写真の中で、特に思い出深い1枚。過去の写真も対象。",
-  },
-  {
     title: "ベストテーブル写真賞",
     subtitle: "卓の楽しさNo.1",
     description: "テーブルの一体感、楽しさ、盛り上がりが伝わる写真。",
@@ -46,7 +41,7 @@ function ContestGuide() {
     <section className="contest-page-card">
       <div className="contest-header">
         <p className="section-kicker">Photo Contest</p>
-        <h2>審査基準</h2>
+        <h2>景品基準</h2>
         <p className="contest-lead">
           いろいろな視点の写真にチャンスがあります。
           <br />
